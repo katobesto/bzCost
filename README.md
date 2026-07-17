@@ -39,17 +39,19 @@ Este repo incluye un `Dockerfile` preparado para Coolify:
 3. Selecciona despliegue por **Dockerfile**.
 4. Usa la rama `main`.
 5. No necesitas variables de entorno.
-6. El contenedor expone el puerto `80`.
+6. El contenedor expone el puerto `3000`.
 7. Configura el dominio que quieras usar en Coolify.
 8. Lanza **Deploy**.
 
 Coolify construirá la app con Node y servirá el resultado con Nginx.
 
+Si ves `no available server`, revisa en Coolify que el campo **Ports Exposes** o **Application Port** sea `3000`, que el contenedor esté en estado healthy y que el dominio esté configurado como `https://bzcost.javierbenzo.com`.
+
 ## Docker local
 
 ```bash
 docker build -t bzcost .
-docker run --rm -p 8080:80 bzcost
+docker run --rm -p 8080:3000 bzcost
 ```
 
 Después abre `http://127.0.0.1:8080/`.

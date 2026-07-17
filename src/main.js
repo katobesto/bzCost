@@ -22,13 +22,20 @@ function loadState() {
     transactions: [],
     categories: DEFAULT_CATEGORIES,
     activeTab: 'dashboard',
-    filters: { query: '', category: 'Todas' },
+    filters: { query: '', category: 'Todas', month: 'all', dashboardMonth: 'all' },
     importPreview: null
   };
 
   try {
     const stored = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
-    return stored ? { ...fallback, ...stored, importPreview: null } : fallback;
+    return stored
+      ? {
+          ...fallback,
+          ...stored,
+          filters: { ...fallback.filters, ...(stored.filters || {}) },
+          importPreview: null
+        }
+      : fallback;
   } catch {
     return fallback;
   }
@@ -46,6 +53,11 @@ function money(value) {
 function formatDate(date) {
   if (!date) return '';
   return new Intl.DateTimeFormat('es-ES', { day: '2-digit', month: 'short', year: '2-digit' }).format(new Date(date));
+}
+
+function formatMonth(month) {
+  const [year, monthNumber] = month.split('-').map(Number);
+  return new Intl.DateTimeFormat('es-ES', { month: 'long', year: 'numeric' }).format(new Date(year, monthNumber - 1, 1));
 }
 
 function normalize(value) {
@@ -281,8 +293,15 @@ function getFilteredTransactions() {
   const query = normalize(state.filters.query);
   return state.transactions
     .filter((transaction) => state.filters.category === 'Todas' || transaction.category === state.filters.category)
+    .filter((transaction) => state.filters.month === 'all' || transaction.date.startsWith(state.filters.month))
     .filter((transaction) => !query || normalize(transaction.description).includes(query))
     .sort((a, b) => b.date.localeCompare(a.date));
+}
+
+function getDashboardTransactions() {
+  return state.filters.dashboardMonth === 'all'
+    ? state.transactions
+    : state.transactions.filter((transaction) => transaction.date.startsWith(state.filters.dashboardMonth));
 }
 
 function getStats(transactions = state.transactions) {
@@ -312,6 +331,12 @@ function groupByMonth(transactions) {
     months.set(key, current);
   });
   return [...months.values()].sort((a, b) => a.month.localeCompare(b.month)).slice(-6);
+}
+
+function getAvailableMonths() {
+  return [...new Set(state.transactions.map((transaction) => transaction.date.slice(0, 7)))]
+    .filter(Boolean)
+    .sort((a, b) => b.localeCompare(a));
 }
 
 function categoryColor(name) {
@@ -360,12 +385,23 @@ function tabButton(id, label, icon) {
 }
 
 function renderDashboard() {
-  const stats = getStats();
+  const dashboardTransactions = getDashboardTransactions();
+  const stats = getStats(dashboardTransactions);
   const months = groupByMonth(state.transactions);
+  const availableMonths = getAvailableMonths();
   const maxMonth = Math.max(...months.map((month) => Math.max(month.expenses, month.income)), 1);
   const maxCategory = Math.max(...stats.byCategory.map((category) => category.total), 1);
+  const periodLabel = state.filters.dashboardMonth === 'all' ? 'Todo' : formatMonth(state.filters.dashboardMonth);
 
   return `
+    <section class="period-filter" aria-label="Filtro de periodo">
+      <button class="${state.filters.dashboardMonth === 'all' ? 'is-active' : ''}" data-dashboard-month="all">Todo</button>
+      <select data-dashboard-month-select aria-label="Mes del dashboard">
+        <option value="all" ${state.filters.dashboardMonth === 'all' ? 'selected' : ''}>Todo el periodo</option>
+        ${availableMonths.map((month) => `<option value="${month}" ${state.filters.dashboardMonth === month ? 'selected' : ''}>${formatMonth(month)}</option>`).join('')}
+      </select>
+    </section>
+
     <div class="summary-grid">
       <article class="metric primary">
         <span>Balance</span>
@@ -384,17 +420,17 @@ function renderDashboard() {
     <section class="panel">
       <div class="panel-title">
         <h2>Últimos 6 meses</h2>
-        <span>${state.transactions.length} movimientos</span>
+        <span>${periodLabel} · ${dashboardTransactions.length} movimientos</span>
       </div>
       <div class="month-chart">
         ${months.length ? months.map((month) => `
-          <div class="month">
+          <button class="month ${state.filters.dashboardMonth === month.month ? 'is-active' : ''}" data-dashboard-month="${month.month}">
             <div class="bars">
               <i class="income-bar" style="height:${Math.max((month.income / maxMonth) * 100, month.income ? 5 : 0)}%"></i>
               <i class="expense-bar" style="height:${Math.max((month.expenses / maxMonth) * 100, month.expenses ? 5 : 0)}%"></i>
             </div>
             <small>${month.month.slice(5)}/${month.month.slice(2, 4)}</small>
-          </div>
+          </button>
         `).join('') : emptyState('Importa un Excel para ver tu evolución mensual.')}
       </div>
     </section>
@@ -402,7 +438,7 @@ function renderDashboard() {
     <section class="panel">
       <div class="panel-title">
         <h2>Gasto por categoría</h2>
-        <span>${money(stats.expenses)}</span>
+        <span>${periodLabel} · ${money(stats.expenses)}</span>
       </div>
       <div class="category-list">
         ${stats.byCategory.length ? stats.byCategory.map((category) => `
@@ -453,6 +489,7 @@ function renderImport() {
 
 function renderTransactions() {
   const transactions = getFilteredTransactions();
+  const availableMonths = getAvailableMonths();
 
   return `
     <div class="filters">
@@ -460,6 +497,10 @@ function renderTransactions() {
       <select data-field="category">
         <option ${state.filters.category === 'Todas' ? 'selected' : ''}>Todas</option>
         ${state.categories.map((category) => `<option ${state.filters.category === category.name ? 'selected' : ''}>${escapeHtml(category.name)}</option>`).join('')}
+      </select>
+      <select data-field="month">
+        <option value="all" ${state.filters.month === 'all' ? 'selected' : ''}>Todos</option>
+        ${availableMonths.map((month) => `<option value="${month}" ${state.filters.month === month ? 'selected' : ''}>${formatMonth(month)}</option>`).join('')}
       </select>
     </div>
     <section class="transaction-list">
@@ -547,10 +588,25 @@ function bindEvents() {
     button.addEventListener('click', () => {
       state.filters.category = button.dataset.dashboardCategory;
       state.filters.query = '';
+      state.filters.month = state.filters.dashboardMonth;
       state.activeTab = 'transactions';
       saveState();
       render();
     });
+  });
+
+  app.querySelectorAll('[data-dashboard-month]').forEach((button) => {
+    button.addEventListener('click', () => {
+      state.filters.dashboardMonth = button.dataset.dashboardMonth;
+      saveState();
+      render();
+    });
+  });
+
+  app.querySelector('[data-dashboard-month-select]')?.addEventListener('change', (event) => {
+    state.filters.dashboardMonth = event.target.value;
+    saveState();
+    render();
   });
 
   app.querySelector('[data-action="clear"]')?.addEventListener('click', () => {
